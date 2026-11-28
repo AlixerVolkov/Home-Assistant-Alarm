@@ -928,6 +928,13 @@ fun SetupScreen(
                                     color = if (reachable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                 )
                             }
+                            mqttDeviceState.tlsVerified?.let { verified ->
+                                Text(
+                                    "TLS: " + if (verified) "verified" else "not verified",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (verified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
