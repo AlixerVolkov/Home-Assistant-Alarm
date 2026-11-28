@@ -17,6 +17,9 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Locale
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLSocket
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +48,7 @@ data class MqttDeviceState(
     val lanTransport: String? = null,
     val localIpv4: String? = null,
     val tcpReachable: Boolean? = null,
+    val tlsVerified: Boolean? = null,
     val errorMessage: String? = null
 )
 
@@ -204,7 +208,8 @@ class MqttDeviceBridge(
                 resolvedAddress = resolvedAddress,
                 lanTransport = lan?.transport,
                 localIpv4 = lan?.ipv4Address,
-                tcpReachable = null
+                tcpReachable = null,
+                tlsVerified = if (config.tls) false else null
             )
 
             // Probe through Android's normal socket route. This avoids binding the probe to
@@ -212,6 +217,13 @@ class MqttDeviceBridge(
             // authentication/protocol failures.
             probeTcp(javax.net.SocketFactory.getDefault(), resolved, config.port)
             _state.value = _state.value.copy(tcpReachable = true)
+
+            val tlsSocketFactory = if (config.tls) {
+                val factory = systemTlsSocketFactory()
+                probeTls(factory, resolved, config.host, config.port)
+                _state.value = _state.value.copy(tlsVerified = true)
+                factory
+            } else null
 
             val mqttClient = MqttAsyncClient(
                 displayUri,
@@ -236,6 +248,10 @@ class MqttDeviceBridge(
                 // Network object and Paho then fails with ENONET while the broker remains reachable.
                 // TLS continues to use Paho's normal SSL socket factory.
 
+                if (config.tls && tlsSocketFactory != null) {
+                    socketFactory = tlsSocketFactory
+                    isHttpsHostnameVerificationEnabled = true
+                }
                 if (config.username.isNotBlank()) setUserName(config.username)
                 if (config.password.isNotBlank()) setPassword(config.password.toCharArray())
                 setWill(availabilityTopic, "offline".toByteArray(Charsets.UTF_8), 1, true)
@@ -280,10 +296,37 @@ class MqttDeviceBridge(
         }
     }
 
+    private fun systemTlsSocketFactory(): javax.net.ssl.SSLSocketFactory {
+        val context = SSLContext.getInstance("TLS")
+        context.init(null, null, null)
+        return context.socketFactory
+    }
+
+    private fun probeTls(
+        socketFactory: javax.net.ssl.SSLSocketFactory,
+        address: InetAddress,
+        hostname: String,
+        port: Int
+    ) {
+        Socket().use { raw ->
+            raw.connect(InetSocketAddress(address, port), TCP_PROBE_TIMEOUT_MS)
+            raw.soTimeout = TCP_PROBE_TIMEOUT_MS
+            val ssl = socketFactory.createSocket(raw, hostname, port, true) as SSLSocket
+            ssl.use { socket ->
+                socket.soTimeout = TCP_PROBE_TIMEOUT_MS
+                val parameters = socket.sslParameters
+                parameters.endpointIdentificationAlgorithm = "HTTPS"
+                socket.sslParameters = parameters
+                socket.startHandshake()
+            }
+        }
+    }
+
     private fun friendlyConnectionError(config: MqttConfig, error: Throwable): String = when (error) {
         is UnknownHostException -> "MQTT host could not be resolved: ${config.host}"
         is SocketTimeoutException -> "TCP timeout to ${config.host}:${config.port}. The tablet cannot reach the broker on the LAN; check VLAN/firewall/port and Wi-Fi client isolation."
-        is ConnectException -> "TCP connection refused to ${config.host}:${config.port}. Check that Mosquitto is listening on this address/port."
+        is ConnectException -> "TCP connection refused to ${config.host}:${config.port}. Check that the MQTT broker is listening on this address/port."
+        is SSLHandshakeException -> "TLS handshake failed for ${config.host}:${config.port}. Check the certificate chain, expiry date and that the certificate contains this hostname."
         is SecurityException -> "Android blocked local-network access. Grant the Local network permission to HomePanel."
         else -> error.message ?: "Could not connect to MQTT broker ${config.host}:${config.port}"
     }
