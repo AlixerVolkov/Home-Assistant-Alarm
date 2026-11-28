@@ -459,7 +459,8 @@ private fun WeatherWarningsBanner(warnings: List<WeatherWarning>) {
     val upcoming = warnings.filter { it.upcoming && !it.active }
     if (active.isEmpty() && upcoming.isEmpty()) return
 
-    val containerColor = if (active.isNotEmpty()) {
+    val hasActive = active.isNotEmpty()
+    val containerColor = if (hasActive) {
         MaterialTheme.colorScheme.errorContainer
     } else {
         MaterialTheme.colorScheme.tertiaryContainer
@@ -470,32 +471,32 @@ private fun WeatherWarningsBanner(warnings: List<WeatherWarning>) {
         color = containerColor,
         shape = MaterialTheme.shapes.large
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(if (active.isNotEmpty()) "🚨" else "⚠️", style = MaterialTheme.typography.titleLarge)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        if (active.isNotEmpty()) "Alertas meteorológicas activas" else "Próximas alertas meteorológicas",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        buildString {
-                            if (active.isNotEmpty()) append("${active.size} activa${if (active.size == 1) "" else "s"}")
-                            if (active.isNotEmpty() && upcoming.isNotEmpty()) append(" · ")
-                            if (upcoming.isNotEmpty()) append("${upcoming.size} próxima${if (upcoming.size == 1) "" else "s"}")
-                        },
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-
-            (active + upcoming).take(3).forEach { warning ->
-                WeatherWarningCompactRow(warning)
-            }
+            Text(if (hasActive) "🚨" else "⚠️", style = MaterialTheme.typography.titleMedium)
+            Text(
+                buildString {
+                    append(if (hasActive) "Alertas meteorológicas" else "Próximas alertas")
+                    append(" · ")
+                    if (active.isNotEmpty()) {
+                        append("${active.size} activa")
+                        if (active.size != 1) append("s")
+                    }
+                    if (active.isNotEmpty() && upcoming.isNotEmpty()) append(" · ")
+                    if (upcoming.isNotEmpty()) {
+                        append("${upcoming.size} próxima")
+                        if (upcoming.size != 1) append("s")
+                    }
+                },
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
