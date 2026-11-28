@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import dev.homepanel.app.BuildConfig
+import dev.homepanel.app.R
 import dev.homepanel.app.data.PanelSettings
 import dev.homepanel.app.network.LanNetworkHelper
 import java.net.Inet4Address
@@ -16,10 +17,17 @@ import java.net.ConnectException
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.KeyStore
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.Locale
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -219,7 +227,7 @@ class MqttDeviceBridge(
             _state.value = _state.value.copy(tcpReachable = true)
 
             val tlsSocketFactory = if (config.tls) {
-                val factory = systemTlsSocketFactory()
+                val factory = trustedTlsSocketFactory()
                 probeTls(factory, resolved, config.host, config.port)
                 _state.value = _state.value.copy(tlsVerified = true)
                 factory
@@ -296,10 +304,58 @@ class MqttDeviceBridge(
         }
     }
 
-    private fun systemTlsSocketFactory(): javax.net.ssl.SSLSocketFactory {
-        val context = SSLContext.getInstance("TLS")
-        context.init(null, null, null)
-        return context.socketFactory
+    private fun trustedTlsSocketFactory(): SSLSocketFactory {
+        val systemFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+            init(null as KeyStore?)
+        }
+        val systemTrust = systemFactory.trustManagers
+            .filterIsInstance<X509TrustManager>()
+            .firstOrNull()
+            ?: error("Android system X509 trust manager is unavailable")
+
+        val embeddedCertificate = appContext.resources
+            .openRawResource(R.raw.visitmontes_mqtt_root_ca)
+            .use { input ->
+                CertificateFactory.getInstance("X.509").generateCertificate(input) as X509Certificate
+            }
+
+        val embeddedKeyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null, null)
+            setCertificateEntry("visitmontes_mqtt_root_ca", embeddedCertificate)
+        }
+        val embeddedFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+            init(embeddedKeyStore)
+        }
+        val embeddedTrust = embeddedFactory.trustManagers
+            .filterIsInstance<X509TrustManager>()
+            .firstOrNull()
+            ?: error("Embedded Visitmontes MQTT trust manager is unavailable")
+
+        val combinedTrust = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+                systemTrust.checkClientTrusted(chain, authType)
+            }
+
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                try {
+                    systemTrust.checkServerTrusted(chain, authType)
+                } catch (systemError: CertificateException) {
+                    try {
+                        embeddedTrust.checkServerTrusted(chain, authType)
+                    } catch (embeddedError: CertificateException) {
+                        embeddedError.addSuppressed(systemError)
+                        throw embeddedError
+                    }
+                }
+            }
+
+            override fun getAcceptedIssuers(): Array<X509Certificate> =
+                systemTrust.acceptedIssuers + embeddedTrust.acceptedIssuers
+        }
+
+        return SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf(combinedTrust), null)
+        }.socketFactory
     }
 
     private fun probeTls(
