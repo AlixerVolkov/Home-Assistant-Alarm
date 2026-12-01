@@ -386,12 +386,11 @@ class HomeAssistantWebSocket(
         _state.value = _state.value.copy(
             status = ConnectionStatus.CONNECTED,
             errorMessage = null,
-            actionErrorMessage = _state.value.actionErrorMessage
-                ?.takeUnless { it.equals("Not connected to Home Assistant", ignoreCase = true) ||
-                    it.equals("Home Assistant is not authenticated", ignoreCase = true) },
-            guestErrorMessage = _state.value.guestErrorMessage
-                ?.takeUnless { it.equals("Not connected to Home Assistant", ignoreCase = true) ||
-                    it.equals("Home Assistant is not authenticated", ignoreCase = true) }
+            actionErrorMessage = null,
+            guestErrorMessage = null,
+            pendingAction = null,
+            pendingGuestVoucher = false,
+            pendingGuestVoucherDelete = false
         )
 
         val statesId = nextId.getAndIncrement()
