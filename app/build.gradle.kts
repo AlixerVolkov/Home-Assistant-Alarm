@@ -17,8 +17,8 @@ android {
         applicationId = "dev.homepanel.app"
         minSdk = 25
         targetSdk = 37
-        versionCode = 39
-        versionName = "0.6.28"
+        versionCode = 40
+        versionName = "0.6.29"
     }
 
     buildFeatures {
