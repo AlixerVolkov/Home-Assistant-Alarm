@@ -423,7 +423,12 @@ private fun AlarmBypassDialog(
 
 @Composable
 private fun ErrorBlock(connectionState: HomeAssistantConnectionState) {
-    val error = connectionState.actionErrorMessage ?: connectionState.errorMessage
+    val error = when (connectionState.status) {
+        ConnectionStatus.CONNECTED -> connectionState.actionErrorMessage
+        ConnectionStatus.CONNECTING -> null
+        ConnectionStatus.DISCONNECTED, ConnectionStatus.ERROR ->
+            connectionState.errorMessage ?: connectionState.actionErrorMessage
+    }
     if (!error.isNullOrBlank()) ErrorBanner(error)
 }
 
